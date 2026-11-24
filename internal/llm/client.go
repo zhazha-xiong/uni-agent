@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 )
 
@@ -22,42 +21,41 @@ type ChatClient struct {
 	HTTPClient  *http.Client
 }
 
+type Options struct {
+	APIKey      string
+	BaseURL     string
+	Model       string
+	Effort      ReasoningEffort
+	MaxTokens   int
+	Temperature *float64
+	HTTPClient  *http.Client // 为空时用默认客户端，测试可注入
+}
+
 var _ Client = (*ChatClient)(nil)
 
-func NewChatClient(apiKey, baseUrl, model, reason, maxTokens, temperature string) (*ChatClient, error) {
-	// 确保 baseUrl 不含尾斜杠
-	if strings.HasSuffix(baseUrl, "/") {
-		baseUrl = baseUrl[:len(baseUrl)-1]
+func NewChatClient(o Options) (*ChatClient, error) {
+	if o.MaxTokens < 0 || o.MaxTokens > 393216 {
+		return nil, fmt.Errorf("max_tokens 超出范围: %d", o.MaxTokens)
 	}
-	c := ChatClient{APIKey: apiKey, BaseUrl: baseUrl, Model: model, HTTPClient: &http.Client{}}
-	if reason != "" {
-		effort, err := ParseReasoningEffort(reason)
-		if err != nil {
-			return nil, fmt.Errorf("创建 llm client 失败，思考强度非法")
-		}
-		c.Effort = effort
+	if o.Temperature != nil && (*o.Temperature < 0 || *o.Temperature > 2) {
+		return nil, fmt.Errorf("temperature 超出范围: %v", *o.Temperature)
 	}
-	if maxTokens != "" {
-		tokens, err := strconv.Atoi(maxTokens)
-		if err != nil {
-			return nil, fmt.Errorf("创建 llm client 失败，MAX TOKENS 非法")
-		}
-		if tokens < 1 || tokens > 393216 {
-			return nil, fmt.Errorf("创建 llm client 失败，MAX TOKENS 非法")
-		}
-		c.MaxTokens = tokens
+
+	hc := o.HTTPClient
+	if hc == nil {
+		hc = &http.Client{}
 	}
-	if temperature != "" {
-		t, err := strconv.ParseFloat(temperature, 64)
-		if err != nil {
-			return nil, fmt.Errorf("创建 llm client 失败，temperature 非法")
-		}
-		if t < 0 || t > 2 {
-			return nil, fmt.Errorf("创建 llm client 失败，temperature 非法")
-		}
-		c.Temperature = ptr(t)
+
+	c := &ChatClient{
+		APIKey:      o.APIKey,
+		BaseUrl:     strings.TrimRight(o.BaseURL, "/"),
+		Model:       o.Model,
+		Effort:      o.Effort,
+		MaxTokens:   o.MaxTokens,
+		Temperature: o.Temperature,
+		HTTPClient:  hc,
 	}
-	return &c, nil
+	return c, nil
 }
 
 // Stream 以 chat completions 流式方式发送请求
@@ -210,8 +208,4 @@ func sendStreamEvent(ctx context.Context, messageChan chan<- *StreamEvent, se St
 		return ctx.Err()
 	}
 	return nil
-}
-
-func ptr[T any](v T) *T {
-	return &v
 }

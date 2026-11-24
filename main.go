@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
+	"uni-agent/internal/cli"
 
 	"github.com/joho/godotenv"
 
@@ -13,7 +16,6 @@ import (
 	"uni-agent/internal/config"
 	"uni-agent/internal/llm"
 	"uni-agent/internal/tool"
-	"uni-agent/internal/tool/remote/amap"
 )
 
 func main() {
@@ -25,6 +27,9 @@ func main() {
 
 // run 启动 agent
 func run() error {
+	configPath := flag.String("config", "config.yaml", "配置文件路径")
+	flag.Parse()
+
 	restore := enterTUIMode("../log/agent-debug.log")
 	defer restore()
 
@@ -32,31 +37,43 @@ func run() error {
 		slog.Warn("未找到 .env 文件，使用系统环境变量")
 	}
 
-	cfg, err := config.Load()
+	cfg, err := config.Load(*configPath)
 	if err != nil {
 		return fmt.Errorf("配置加载失败: %w", err)
 	}
 
-	// 注册工具
-	tool.Registry(amap.NewCityTool(cfg.AMAP.Key, cfg.AMAP.ConfigURL))
-	tool.Registry(amap.NewWeatherTool(cfg.AMAP.Key, cfg.AMAP.WeatherURL))
-
 	// 准备 llm client
-	client, err := llm.NewChatClient(
-		cfg.LLM.APIKey, cfg.LLM.BaseURL, cfg.LLM.Model,
-		cfg.LLM.Reason, cfg.LLM.MaxTokens, cfg.LLM.Temperature,
-	)
+	client, err := llm.NewChatClient(llm.Options{
+		APIKey:      cfg.LLM.APIKey,
+		BaseURL:     cfg.LLM.BaseURL,
+		Model:       cfg.LLM.Model,
+		Effort:      llm.ReasoningEffort(cfg.LLM.Effort),
+		MaxTokens:   cfg.LLM.MaxTokens,
+		Temperature: cfg.LLM.Temperature,
+	})
 	if err != nil {
 		return fmt.Errorf("初始化 LLM client 失败: %w", err)
 	}
 
+	// 注册工具
+	reg := tool.NewRegistry()
+
 	// 准备 agent loop
-	loop, err := agent.NewLoop(client, tool.Set)
+	loop, err := agent.NewLoop(client, reg, agent.Options{
+		SystemPrompt: cfg.Agent.SystemPrompt,
+		MaxSteps:     cfg.Agent.MaxSteps,
+		Listener:     cli.NewListener(),
+		Input:        cli.NewInput(os.Stdin, os.Stdout),
+	})
 	if err != nil {
 		return fmt.Errorf("初始化 agent loop 失败: %w", err)
 	}
 
-	if err := loop.Run(context.Background()); err != nil {
+	// Ctrl+C 取消当前对话
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	if err := loop.Run(ctx); err != nil {
 		return fmt.Errorf("agent loop: %w", err)
 	}
 	return nil

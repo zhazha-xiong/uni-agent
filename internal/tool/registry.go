@@ -1,8 +1,36 @@
 package tool
 
-var Set = make(map[string]Tool)
+import "sort"
 
-// Registry 注册工具
-func Registry(tool Tool) {
-	Set[tool.Name] = tool
+// Registry 保存一组工具，按名称索引
+type Registry struct {
+	tools map[string]Tool
+}
+
+func NewRegistry() *Registry {
+	return &Registry{tools: make(map[string]Tool)}
+}
+
+func (r *Registry) Register(t Tool) {
+	r.tools[t.Name] = t
+}
+
+func (r *Registry) Get(name string) (Tool, bool) {
+	t, ok := r.tools[name]
+	return t, ok
+}
+
+// All 按名称排序返回，保证发给模型的工具列表稳定
+func (r *Registry) All() []Tool {
+	names := make([]string, 0, len(r.tools))
+	for name := range r.tools {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	out := make([]Tool, 0, len(names))
+	for _, name := range names {
+		out = append(out, r.tools[name])
+	}
+	return out
 }

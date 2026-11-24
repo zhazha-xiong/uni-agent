@@ -10,21 +10,19 @@ type Client interface {
 	Stream(ctx context.Context, req *Request) (<-chan *StreamEvent, error)
 }
 
-// ReadStream 读取流式消息并返回 Message
-func ReadStream(messageChan <-chan *StreamEvent) (*Choice, error) {
+// ReadStream 读取流式消息并聚合成一条 Assistant Message
+// 文本增量通过 onDelta 回调交给调用方渲染，本函数不产生任何输出
+func ReadStream(messageChan <-chan *StreamEvent, onDelta func(string)) (*Choice, error) {
 	message := Message{Role: RoleAssistant}
 	var finishReason *FinishReason
-	firstContent := true
 
 	// 用 map 按 index 累积 tool call 碎片
 	toolCallMap := make(map[int]*ToolCall)
 	maxIndex := -1
 
-	for {
-		se, ok := <-messageChan
-		if !ok {
-			break
-		}
+	// 读到 channel 关闭为止，中途遇到 finish_reason 只记录不退出
+	// 提前 break 会让生产端阻塞在发送上，造成 goroutine 泄漏
+	for se := range messageChan {
 		if se.Err != nil {
 			return nil, se.Err
 		}
@@ -38,11 +36,9 @@ func ReadStream(messageChan <-chan *StreamEvent) (*Choice, error) {
 		// 1. 文本增量
 		if delta.Content != "" {
 			message.Content += delta.Content
-			if firstContent {
-				firstContent = false
-				fmt.Print("assistant: ")
+			if onDelta != nil {
+				onDelta(delta.Content)
 			}
-			fmt.Print(delta.Content)
 		}
 
 		// 2. tool call 碎片增量
@@ -73,12 +69,7 @@ func ReadStream(messageChan <-chan *StreamEvent) (*Choice, error) {
 
 		if choice.FinishReason != nil {
 			finishReason = choice.FinishReason
-			break
 		}
-	}
-
-	if !firstContent {
-		fmt.Println()
 	}
 
 	// 3. 按 index 顺序组装切片

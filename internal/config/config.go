@@ -3,70 +3,92 @@ package config
 import (
 	"fmt"
 	"os"
+
+	"gopkg.in/yaml.v3"
 )
 
 type Config struct {
-	LLM  LLM
-	AMAP AMAP
+	LLM   LLM   `yaml:"llm"`
+	Agent Agent `yaml:"agent"`
 }
 
 // LLM chat completions 客户端需要的参数
 type LLM struct {
-	APIKey      string
-	BaseURL     string
-	Model       string
-	Reason      string
-	MaxTokens   string
-	Temperature string
+	BaseURL     string   `yaml:"base_url"`
+	Model       string   `yaml:"model"`
+	Effort      string   `yaml:"effort"`
+	MaxTokens   int      `yaml:"max_tokens"`
+	Temperature *float64 `yaml:"temperature"`
+	APIKey      string   `yaml:"-"`
 }
 
-// AMAP 高德地图工具需要的参数
-type AMAP struct {
-	Key        string
-	WeatherURL string
-	ConfigURL  string
+// Agent 循环需要的参数
+type Agent struct {
+	SystemPrompt string `yaml:"system_prompt"`
+	MaxSteps     int    `yaml:"max_steps"`
 }
 
-// Load 读取环境变量并校验，必填项缺失时返回错误而不是零值
-func Load() (Config, error) {
-	c := Config{
-		LLM: LLM{
-			APIKey:      os.Getenv("LLM_APIKEY"),
-			BaseURL:     os.Getenv("LLM_BASEURL"),
-			Model:       os.Getenv("LLM_MODEL"),
-			Reason:      os.Getenv("LLM_REASON"),
-			MaxTokens:   os.Getenv("LLM_MAXTOKENS"),
-			Temperature: os.Getenv("LLM_TEMPERATURE"),
-		},
-		AMAP: AMAP{
-			Key:        os.Getenv("AMAP_KEY"),
-			WeatherURL: os.Getenv("AMAP_WEATHER_URL"),
-			ConfigURL:  os.Getenv("AMAP_CONFIG_URL"),
-		},
+// Load 读取 YAML 配置并合并环境变量，最后统一校验
+func Load(path string) (Config, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("打开配置文件 %s 失败: %w", path, err)
+	}
+	defer f.Close()
+
+	c := Config{}
+	dec := yaml.NewDecoder(f)
+	dec.KnownFields(true) // 配置文件里拼错字段名时直接报错，而不是静默忽略
+	if err := dec.Decode(&c); err != nil {
+		return Config{}, fmt.Errorf("解析配置文件 %s 失败: %w", path, err)
 	}
 
+	c.LLM.APIKey = os.Getenv("LLM_APIKEY")
+
+	if c.LLM.Effort == "" {
+		c.LLM.Effort = "none"
+	}
+	if err := c.validate(); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}
+
+func (c Config) validate() error {
 	var missing []string
-	if c.LLM.APIKey == "" {
-		missing = append(missing, "LLM_APIKEY")
-	}
+	// llm
 	if c.LLM.BaseURL == "" {
-		missing = append(missing, "LLM_BASEURL")
+		missing = append(missing, "llm.base_url")
 	}
 	if c.LLM.Model == "" {
-		missing = append(missing, "LLM_Model")
-	}
-	if c.AMAP.Key == "" {
-		missing = append(missing, "AMAP_KEY")
-	}
-	if c.AMAP.WeatherURL == "" {
-		missing = append(missing, "AMAP_WEATHER_URL")
-	}
-	if c.AMAP.ConfigURL == "" {
-		missing = append(missing, "AMAP_CONFIG_URL")
+		missing = append(missing, "llm.model")
 	}
 	if len(missing) > 0 {
-		return Config{}, fmt.Errorf("缺少必填环境变量: %v", missing)
+		return fmt.Errorf("配置文件缺少必填项: %v", missing)
 	}
 
-	return c, nil
+	var noEnv []string
+	if c.LLM.APIKey == "" {
+		noEnv = append(noEnv, "LLM_APIKEY")
+	}
+	if len(noEnv) > 0 {
+		return fmt.Errorf("缺少必填环境变量: %v", noEnv)
+	}
+
+	switch c.LLM.Effort {
+	case "none", "low", "high", "max":
+	default:
+		return fmt.Errorf("llm.effort 非法: %q，可选 none/low/high/max", c.LLM.Effort)
+	}
+
+	if c.LLM.MaxTokens < 0 || c.LLM.MaxTokens > 393216 {
+		return fmt.Errorf("llm.max_tokens 超出范围: %d", c.LLM.MaxTokens)
+	}
+	if c.LLM.Temperature != nil && (*c.LLM.Temperature < 0 || *c.LLM.Temperature > 2) {
+		return fmt.Errorf("llm.temperature 超出范围: %v", *c.LLM.Temperature)
+	}
+	if c.Agent.MaxSteps < 1 || c.Agent.MaxSteps > 50 {
+		return fmt.Errorf("agent.max_steps 超出范围: %d", c.Agent.MaxSteps)
+	}
+	return nil
 }
