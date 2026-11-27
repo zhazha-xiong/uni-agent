@@ -10,6 +10,22 @@ import (
 type Config struct {
 	LLM   LLM   `yaml:"llm"`
 	Agent Agent `yaml:"agent"`
+	Tools Tools `yaml:"tools"`
+}
+
+// Tools 是本地工具的运行参数
+type Tools struct {
+	Bash Bash `yaml:"bash"`
+}
+
+// Bash bash 工具的沙箱边界
+type Bash struct {
+	// WorkDir 是命令唯一允许的工作目录，默认当前目录
+	WorkDir string `yaml:"work_dir"`
+	// TimeoutSeconds 单条命令的超时，默认 60 秒
+	TimeoutSeconds int `yaml:"timeout_seconds"`
+	// MaxOutputBytes 单条命令的输出上限，默认 8KB
+	MaxOutputBytes int `yaml:"max_output_bytes"`
 }
 
 // LLM chat completions 客户端需要的参数
@@ -47,6 +63,15 @@ func Load(path string) (Config, error) {
 
 	if c.LLM.Effort == "" {
 		c.LLM.Effort = "none"
+	}
+	if c.Tools.Bash.WorkDir == "" {
+		c.Tools.Bash.WorkDir = "."
+	}
+	if c.Tools.Bash.TimeoutSeconds == 0 {
+		c.Tools.Bash.TimeoutSeconds = 60
+	}
+	if c.Tools.Bash.MaxOutputBytes == 0 {
+		c.Tools.Bash.MaxOutputBytes = 8 * 1024
 	}
 	if err := c.validate(); err != nil {
 		return Config{}, err
@@ -89,6 +114,12 @@ func (c Config) validate() error {
 	}
 	if c.Agent.MaxSteps < 1 || c.Agent.MaxSteps > 50 {
 		return fmt.Errorf("agent.max_steps 超出范围: %d", c.Agent.MaxSteps)
+	}
+	if c.Tools.Bash.TimeoutSeconds < 1 || c.Tools.Bash.TimeoutSeconds > 600 {
+		return fmt.Errorf("tools.bash.timeout_seconds 超出范围: %d（1-600）", c.Tools.Bash.TimeoutSeconds)
+	}
+	if c.Tools.Bash.MaxOutputBytes < 1 || c.Tools.Bash.MaxOutputBytes > 1<<20 {
+		return fmt.Errorf("tools.bash.max_output_bytes 超出范围: %d（1-1048576）", c.Tools.Bash.MaxOutputBytes)
 	}
 	return nil
 }

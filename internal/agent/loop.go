@@ -15,10 +15,7 @@ import (
 type Options struct {
 	SystemPrompt string
 	MaxSteps     int
-	Listener     Listener
-	// Input 每次调用返回一条用户输入，返回 io.EOF 表示结束会话
-	// ctx 被取消时实现方应尽快返回，否则会卡在阻塞读上
-	Input func(ctx context.Context) (string, error)
+	UI           UI
 }
 
 type Loop struct {
@@ -36,11 +33,8 @@ func NewLoop(c llm.Client, reg *tool.Registry, opts Options) (*Loop, error) {
 	if reg == nil {
 		return nil, fmt.Errorf("tool registry is nil")
 	}
-	if opts.Listener == nil {
-		return nil, fmt.Errorf("listener is nil")
-	}
-	if opts.Input == nil {
-		return nil, fmt.Errorf("input is nil")
+	if opts.UI == nil {
+		return nil, fmt.Errorf("ui is nil")
 	}
 	if opts.MaxSteps <= 0 {
 		opts.MaxSteps = 20
@@ -66,7 +60,7 @@ func (l *Loop) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		input, err := l.opts.Input(ctx)
+		input, err := l.opts.UI.Input(ctx)
 		if err != nil {
 			if errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
 				return nil
@@ -92,14 +86,14 @@ func (l *Loop) runTurn(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("调用模型失败: %w", err)
 		}
-		choice, err := llm.ReadStream(ch, l.opts.Listener.OnText)
+		choice, err := llm.ReadStream(ch, l.opts.UI.OnText)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return nil
 			}
 			return fmt.Errorf("读取流式响应失败: %w", err)
 		}
-		l.opts.Listener.OnTurnEnd()
+		l.opts.UI.OnTurnEnd()
 		l.messages = append(l.messages, choice.Message)
 
 		switch choice.FinishReason {
@@ -137,12 +131,12 @@ func (l *Loop) handleToolCalls(ctx context.Context, calls []llm.ToolCall) {
 func (l *Loop) runTool(ctx context.Context, tc llm.ToolCall) (out string, err error) {
 	name := tc.Function.Name
 	args := json.RawMessage(tc.Function.Arguments)
-	l.opts.Listener.OnToolStart(name, args)
+	l.opts.UI.OnToolStart(name, args)
 
 	t, ok := l.registry.Get(name)
 	if !ok {
 		err = fmt.Errorf("不是合法的工具名")
-		l.opts.Listener.OnToolEnd(name, "", err)
+		l.opts.UI.OnToolEnd(name, "", err)
 		return "", err
 	}
 
@@ -151,7 +145,7 @@ func (l *Loop) runTool(ctx context.Context, tc llm.ToolCall) (out string, err er
 			err = fmt.Errorf("工具 panic: %v", r)
 			out = ""
 		}
-		l.opts.Listener.OnToolEnd(name, out, err)
+		l.opts.UI.OnToolEnd(name, out, err)
 	}()
 
 	out, err = t.Handler(ctx, args)

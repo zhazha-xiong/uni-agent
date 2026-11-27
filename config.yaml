@@ -8,3 +8,10 @@ agent:
   max_steps: 20
   system_prompt: |
     You are a coding agent at windows system. Use bash to solve tasks. Act, don't explain.
+
+tools:
+  bash:
+    # 命令只能在这个目录内执行，默认当前目录
+    work_dir: .
+    timeout_seconds: 60
+    max_output_bytes: 8192

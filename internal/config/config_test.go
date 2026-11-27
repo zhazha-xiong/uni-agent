@@ -186,3 +186,61 @@ func TestLoad_ReportsAllMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestLoad_ToolsDefaults(t *testing.T) {
+	t.Setenv("LLM_APIKEY", "sk-test")
+	p := writeConfig(t, validYAML) // validYAML 里没有 tools 段
+
+	c, err := Load(p)
+	if err != nil {
+		t.Fatalf("期望加载成功，实际报错: %v", err)
+	}
+	if c.Tools.Bash.WorkDir != "." {
+		t.Errorf("WorkDir = %q, 默认应为 .", c.Tools.Bash.WorkDir)
+	}
+	if c.Tools.Bash.TimeoutSeconds != 60 {
+		t.Errorf("TimeoutSeconds = %d, 默认应为 60", c.Tools.Bash.TimeoutSeconds)
+	}
+	if c.Tools.Bash.MaxOutputBytes != 8192 {
+		t.Errorf("MaxOutputBytes = %d, 默认应为 8192", c.Tools.Bash.MaxOutputBytes)
+	}
+}
+
+func TestLoad_ToolsParsed(t *testing.T) {
+	t.Setenv("LLM_APIKEY", "sk-test")
+	p := writeConfig(t, validYAML+`
+tools:
+  bash:
+    work_dir: D:/workspace
+    timeout_seconds: 30
+    max_output_bytes: 4096
+`)
+
+	c, err := Load(p)
+	if err != nil {
+		t.Fatalf("期望加载成功，实际报错: %v", err)
+	}
+	if c.Tools.Bash.WorkDir != "D:/workspace" {
+		t.Errorf("WorkDir = %q", c.Tools.Bash.WorkDir)
+	}
+	if c.Tools.Bash.TimeoutSeconds != 30 {
+		t.Errorf("TimeoutSeconds = %d", c.Tools.Bash.TimeoutSeconds)
+	}
+	if c.Tools.Bash.MaxOutputBytes != 4096 {
+		t.Errorf("MaxOutputBytes = %d", c.Tools.Bash.MaxOutputBytes)
+	}
+}
+
+func TestLoad_BashTimeoutOutOfRange(t *testing.T) {
+	t.Setenv("LLM_APIKEY", "sk-test")
+	p := writeConfig(t, validYAML+`
+tools:
+  bash:
+    timeout_seconds: 601
+`)
+
+	_, err := Load(p)
+	if err == nil || !strings.Contains(err.Error(), "timeout_seconds") {
+		t.Fatalf("超范围 timeout 应报错，实际: %v", err)
+	}
+}

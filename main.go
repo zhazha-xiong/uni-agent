@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"time"
 	"uni-agent/internal/cli"
+	"uni-agent/internal/tool/local"
 
 	"github.com/joho/godotenv"
 
@@ -57,13 +59,18 @@ func run() error {
 
 	// 注册工具
 	reg := tool.NewRegistry()
+	reg.Register(local.NewBash(local.BashOptions{
+		WorkDir:        cfg.Tools.Bash.WorkDir,
+		Timeout:        time.Duration(cfg.Tools.Bash.TimeoutSeconds) * time.Second,
+		MaxOutputBytes: cfg.Tools.Bash.MaxOutputBytes,
+	}))
 
 	// 准备 agent loop
+	ui := cli.NewUI(os.Stdin, os.Stdout)
 	loop, err := agent.NewLoop(client, reg, agent.Options{
 		SystemPrompt: cfg.Agent.SystemPrompt,
 		MaxSteps:     cfg.Agent.MaxSteps,
-		Listener:     cli.NewListener(),
-		Input:        cli.NewInput(os.Stdin, os.Stdout),
+		UI:           ui,
 	})
 	if err != nil {
 		return fmt.Errorf("初始化 agent loop 失败: %w", err)

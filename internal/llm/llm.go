@@ -21,7 +21,6 @@ func ReadStream(messageChan <-chan *StreamEvent, onDelta func(string)) (*Choice,
 	maxIndex := -1
 
 	// 读到 channel 关闭为止，中途遇到 finish_reason 只记录不退出
-	// 提前 break 会让生产端阻塞在发送上，造成 goroutine 泄漏
 	for se := range messageChan {
 		if se.Err != nil {
 			return nil, se.Err
