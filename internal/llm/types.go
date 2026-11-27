@@ -1,11 +1,8 @@
 package llm
 
-import (
-	"encoding/json"
-	"fmt"
-)
+import "encoding/json"
 
-// Role 消息的发起角色
+// Role 是消息的发起角色
 type Role string
 
 // 消息角色
@@ -25,7 +22,7 @@ type Message struct {
 	// ToolCalls 仅 assistant 消息使用
 	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
 
-	// ToolCallID 仅 tool 消息使用，必须回填对应的 ToolCall.ID
+	// ToolCallID 仅 tool 消息使用，必须回填对应 ToolCall.ID
 	ToolCallID string `json:"tool_call_id,omitempty"`
 }
 
@@ -60,13 +57,15 @@ type FunctionDef struct {
 	Parameters json.RawMessage `json:"parameters,omitempty"`
 }
 
-// Request 调用 llm Chat/Stream 的请求体
+// Request 是一次对话请求的输入
+// 只含消息与工具，模型名、max_tokens 这类参数由 ChatClient 持有
 type Request struct {
-	Messages []Message  `json:"messages"`
-	Tools    []ToolSpec `json:"tools,omitempty"`
+	Messages []Message
+	Tools    []ToolSpec
 }
 
 // ReasoningEffort 控制思考强度，none 表示关闭思考
+// 可选值 none / low / high / max，留空时服务端按 high 处理
 type ReasoningEffort string
 
 // 思考强度取值
@@ -77,17 +76,8 @@ const (
 	ReasoningMax  ReasoningEffort = "max"
 )
 
-func ParseReasoningEffort(s string) (ReasoningEffort, error) {
-	switch e := ReasoningEffort(s); e {
-	case ReasoningNone, ReasoningLow, ReasoningHigh, ReasoningMax:
-		return e, nil
-	default:
-		return "", fmt.Errorf("invalid reasoning effort %q", s)
-	}
-}
-
-// ChatRequest POST /chat/completions 的请求体
-type ChatRequest struct {
+// chatRequest 是 POST /chat/completions 的线上请求体，只在本包内使用
+type chatRequest struct {
 	Model    string    `json:"model"`
 	Messages []Message `json:"messages"`
 

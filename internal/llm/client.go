@@ -11,16 +11,18 @@ import (
 	"strings"
 )
 
+// ChatClient 是 OpenAI 兼容协议的客户端实现
 type ChatClient struct {
-	APIKey      string
-	BaseUrl     string
-	Model       string
-	Effort      ReasoningEffort
-	MaxTokens   int
-	Temperature *float64
-	HTTPClient  *http.Client
+	apiKey      string
+	baseURL     string
+	model       string
+	effort      ReasoningEffort
+	maxTokens   int
+	temperature *float64
+	httpClient  *http.Client
 }
 
+// Options 是创建 ChatClient 所需的参数
 type Options struct {
 	APIKey      string
 	BaseURL     string
@@ -28,11 +30,13 @@ type Options struct {
 	Effort      ReasoningEffort
 	MaxTokens   int
 	Temperature *float64
-	HTTPClient  *http.Client // 为空时用默认客户端，测试可注入
+	// HTTPClient 为空时使用默认客户端，测试可注入
+	HTTPClient *http.Client
 }
 
 var _ Client = (*ChatClient)(nil)
 
+// NewChatClient 创建 OpenAI 兼容协议的客户端
 func NewChatClient(o Options) (*ChatClient, error) {
 	if o.MaxTokens < 0 || o.MaxTokens > 393216 {
 		return nil, fmt.Errorf("max_tokens 超出范围: %d", o.MaxTokens)
@@ -47,18 +51,19 @@ func NewChatClient(o Options) (*ChatClient, error) {
 	}
 
 	c := &ChatClient{
-		APIKey:      o.APIKey,
-		BaseUrl:     strings.TrimRight(o.BaseURL, "/"),
-		Model:       o.Model,
-		Effort:      o.Effort,
-		MaxTokens:   o.MaxTokens,
-		Temperature: o.Temperature,
-		HTTPClient:  hc,
+		apiKey:      o.APIKey,
+		baseURL:     strings.TrimRight(o.BaseURL, "/"),
+		model:       o.Model,
+		effort:      o.Effort,
+		maxTokens:   o.MaxTokens,
+		temperature: o.Temperature,
+		httpClient:  hc,
 	}
 	return c, nil
 }
 
-// Stream 以 chat completions 流式方式发送请求
+// Stream 发起流式请求，返回的事件 channel 由生产端关闭
+// 调用方必须读到 channel 关闭，或在提前放弃时取消 ctx
 func (c *ChatClient) Stream(ctx context.Context, req *Request) (<-chan *StreamEvent, error) {
 	chatReq, err := c.buildChatRequest(req, true)
 	if err != nil {
@@ -76,7 +81,7 @@ func (c *ChatClient) Stream(ctx context.Context, req *Request) (<-chan *StreamEv
 	return messageChan, nil
 }
 
-// Call 以 chat completions 非流式方式发送请求
+// Call 发起非流式请求，等待完整回复后返回
 func (c *ChatClient) Call(ctx context.Context, req *Request) (*ChatResponse, error) {
 	chatReq, err := c.buildChatRequest(req, false)
 	if err != nil {
@@ -89,44 +94,45 @@ func (c *ChatClient) Call(ctx context.Context, req *Request) (*ChatResponse, err
 	return processCallResp(respBody)
 }
 
-// buildChatRequest 组装 chatRequest
-func (c *ChatClient) buildChatRequest(req *Request, stream bool) (*ChatRequest, error) {
+// buildChatRequest 把中立的 Request 和客户端配置合并成线上格式
+func (c *ChatClient) buildChatRequest(req *Request, stream bool) (*chatRequest, error) {
 	if req == nil {
-		return nil, fmt.Errorf("请求体为空")
+		return nil, fmt.Errorf("request 为空")
 	}
-	chatReq := &ChatRequest{Model: c.Model,
+	chatReq := &chatRequest{
+		Model:           c.model,
 		Messages:        req.Messages,
-		ReasoningEffort: c.Effort,
-		MaxTokens:       c.MaxTokens,
-		Temperature:     c.Temperature,
+		ReasoningEffort: c.effort,
+		MaxTokens:       c.maxTokens,
+		Temperature:     c.temperature,
 		Stream:          stream,
-		Tools:           req.Tools}
+		Tools:           req.Tools,
+	}
 	return chatReq, nil
 }
 
-// doHttpRequest 发送 HTTP 请求
-func (c *ChatClient) doHttpRequest(ctx context.Context, req *ChatRequest) (io.ReadCloser, error) {
+// doHttpRequest 发送请求并返回未关闭的 response body，由调用方负责关闭
+func (c *ChatClient) doHttpRequest(ctx context.Context, req *chatRequest) (io.ReadCloser, error) {
 	if len(req.Messages) == 0 {
-		return nil, fmt.Errorf("消息体为空")
+		return nil, fmt.Errorf("messages 为空")
 	}
 	reqBody, err := json.Marshal(req)
 	if err != nil {
-		return nil, fmt.Errorf("data 无法序列化, %w", err)
+		return nil, fmt.Errorf("request body 序列化失败: %w", err)
 	}
-	url := c.BaseUrl + "/chat/completions"
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(reqBody))
+	url := c.baseURL + "/chat/completions"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(reqBody))
 	if err != nil {
-		return nil, fmt.Errorf("新建 http 请求体失败, %w", err)
+		return nil, fmt.Errorf("创建 http request 失败: %w", err)
 	}
-	httpReq.Header.Add("Content-Type", "application/json")
-	httpReq.Header.Add("Authorization", "Bearer "+c.APIKey)
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
 	if req.Stream {
-		httpReq.Header.Add("Accept", "text/event-stream")
+		httpReq.Header.Set("Accept", "text/event-stream")
 	}
-	// 调用方需要主动关闭
-	resp, err := c.HTTPClient.Do(httpReq)
+	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
-		return nil, fmt.Errorf("发送 http 请求失败, %w", err)
+		return nil, fmt.Errorf("发送 http request 失败: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
@@ -137,26 +143,24 @@ func (c *ChatClient) doHttpRequest(ctx context.Context, req *ChatRequest) (io.Re
 	return resp.Body, nil
 }
 
-// processCallResp 处理非流式响应
 func processCallResp(respBody io.ReadCloser) (*ChatResponse, error) {
 	defer respBody.Close()
 	resp, err := io.ReadAll(respBody)
 	if err != nil {
-		return nil, fmt.Errorf("获取 resp 失败, %w", err)
+		return nil, fmt.Errorf("读取 response body 失败: %w", err)
 	}
 
-	chatResp := &ChatResponse{}
-
-	if err := json.Unmarshal(resp, chatResp); err != nil {
-		return nil, fmt.Errorf("反序列化失败, %w", err)
+	var chatResp ChatResponse
+	if err := json.Unmarshal(resp, &chatResp); err != nil {
+		return nil, fmt.Errorf("response 反序列化失败: %w", err)
 	}
 	if len(chatResp.Choices) == 0 {
-		return nil, fmt.Errorf("响应候选结果为空")
+		return nil, fmt.Errorf("response choices 为空")
 	}
-	return chatResp, nil
+	return &chatResp, nil
 }
 
-// processStreamResp 处理流式响应
+// processStreamResp 逐行解析 SSE，把每一帧推给 channel，结束时关闭
 func processStreamResp(ctx context.Context, respBody io.ReadCloser, messageChan chan *StreamEvent) {
 	defer close(messageChan)
 	defer respBody.Close()
@@ -171,41 +175,37 @@ func processStreamResp(ctx context.Context, respBody io.ReadCloser, messageChan 
 			if strings.HasPrefix(line, "data: ") {
 				data := strings.TrimPrefix(line, "data: ")
 
-				// 流式响应终止
 				if data == "[DONE]" {
 					return
 				}
 
 				var chunk Chunk
 				if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-					se.Err = err
-					_ = sendStreamEvent(ctx, messageChan, se)
+					se.Err = fmt.Errorf("sse chunk 反序列化失败: %w", err)
+					sendStreamEvent(ctx, messageChan, se)
 					return
 				}
 				se.Chunk = &chunk
-				_ = sendStreamEvent(ctx, messageChan, se)
+				sendStreamEvent(ctx, messageChan, se)
 			}
-
 		}
 		if err == io.EOF {
-			se.Err = fmt.Errorf("流在收到 [DONE] 之前结束了")
-			_ = sendStreamEvent(ctx, messageChan, se)
+			se.Err = fmt.Errorf("流在收到 [DONE] 之前结束")
+			sendStreamEvent(ctx, messageChan, se)
 			return
 		}
 		if err != nil {
-			se.Err = err
-			_ = sendStreamEvent(ctx, messageChan, se)
+			se.Err = fmt.Errorf("读取 sse 流失败: %w", err)
+			sendStreamEvent(ctx, messageChan, se)
 			return
 		}
 	}
 }
 
-// sendStreamEvent 发送 StreamEvent 帧
-func sendStreamEvent(ctx context.Context, messageChan chan<- *StreamEvent, se StreamEvent) error {
+// sendStreamEvent 推送一帧，ctx 取消时放弃推送
+func sendStreamEvent(ctx context.Context, messageChan chan<- *StreamEvent, se StreamEvent) {
 	select {
 	case messageChan <- &se:
 	case <-ctx.Done():
-		return ctx.Err()
 	}
-	return nil
 }

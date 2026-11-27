@@ -12,6 +12,6 @@ agent:
 tools:
   bash:
     # 命令只能在这个目录内执行，默认当前目录
-    work_dir: .
+    work_dir: D:\uni-workspace
     timeout_seconds: 60
     max_output_bytes: 8192

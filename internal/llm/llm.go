@@ -5,6 +5,7 @@ import (
 	"fmt"
 )
 
+// Client 是对话模型客户端的能力契约
 type Client interface {
 	Call(ctx context.Context, req *Request) (*ChatResponse, error)
 	Stream(ctx context.Context, req *Request) (<-chan *StreamEvent, error)
@@ -21,6 +22,7 @@ func ReadStream(messageChan <-chan *StreamEvent, onDelta func(string)) (*Choice,
 	maxIndex := -1
 
 	// 读到 channel 关闭为止，中途遇到 finish_reason 只记录不退出
+	// 提前 break 会让生产端阻塞在发送上，造成 goroutine 泄漏
 	for se := range messageChan {
 		if se.Err != nil {
 			return nil, se.Err
@@ -32,7 +34,6 @@ func ReadStream(messageChan <-chan *StreamEvent, onDelta func(string)) (*Choice,
 		choice := se.Chunk.Choices[0]
 		delta := choice.Delta
 
-		// 1. 文本增量
 		if delta.Content != "" {
 			message.Content += delta.Content
 			if onDelta != nil {
@@ -40,8 +41,7 @@ func ReadStream(messageChan <-chan *StreamEvent, onDelta func(string)) (*Choice,
 			}
 		}
 
-		// 2. tool call 碎片增量
-		// 每个 tool 调用的第一个 chunk 携带 id、type 和 function, 后续 chunk 只携带 function 参数
+		// 每个 tool 调用的第一个 chunk 携带 id、type 和 function，后续 chunk 只携带 function 参数
 		for _, tc := range delta.ToolCalls {
 			if tc.Index > maxIndex {
 				maxIndex = tc.Index
@@ -71,7 +71,7 @@ func ReadStream(messageChan <-chan *StreamEvent, onDelta func(string)) (*Choice,
 		}
 	}
 
-	// 3. 按 index 顺序组装切片
+	// 按 index 顺序组装切片
 	if len(toolCallMap) > 0 {
 		message.ToolCalls = make([]ToolCall, 0, len(toolCallMap))
 		for i := 0; i <= maxIndex; i++ {
@@ -82,7 +82,7 @@ func ReadStream(messageChan <-chan *StreamEvent, onDelta func(string)) (*Choice,
 	}
 
 	if finishReason == nil {
-		return nil, fmt.Errorf("stream ended without finish_reason: connection closed unexpectedly")
+		return nil, fmt.Errorf("流在收到 finish_reason 之前结束")
 	}
 	return &Choice{Message: message, FinishReason: *finishReason}, nil
 }

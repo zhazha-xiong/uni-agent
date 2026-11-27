@@ -6,18 +6,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 )
 
-// UI 是终端前端：把 agent 事件渲染到屏幕，并从 stdin 读用户输入
+// UI 是终端前端：把 agent 事件渲染到屏幕，并从 in 读用户输入
+// out 承载对话内容，errOut 承载工具调用这类诊断信息
 type UI struct {
 	in      *bufio.Reader
 	out     io.Writer
+	errOut  io.Writer
 	inBlock bool
 }
 
-func NewUI(in io.Reader, out io.Writer) *UI {
-	return &UI{in: bufio.NewReader(in), out: out}
+// NewUI 构造终端前端，in 为输入源，out 为对话输出，errOut 为诊断输出
+func NewUI(in io.Reader, out, errOut io.Writer) *UI {
+	return &UI{in: bufio.NewReader(in), out: out, errOut: errOut}
 }
 
 func (u *UI) OnText(delta string) {
@@ -36,12 +38,12 @@ func (u *UI) OnTurnEnd() {
 }
 
 func (u *UI) OnToolStart(name string, args json.RawMessage) {
-	fmt.Fprintf(os.Stderr, "[tool] %s %s\n", name, string(args))
+	fmt.Fprintf(u.errOut, "[tool] %s %s\n", name, string(args))
 }
 
 func (u *UI) OnToolEnd(name string, output string, err error) {
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[tool] %s 失败: %v\n", name, err)
+		fmt.Fprintf(u.errOut, "[tool] %s 失败: %v\n", name, err)
 	}
 }
 

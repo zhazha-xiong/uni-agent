@@ -17,17 +17,17 @@ import (
 	"uni-agent/internal/tool"
 )
 
+// BashOptions 是 bash 工具的运行边界
 type BashOptions struct {
 	// WorkDir 是命令唯一允许的工作目录，必须是已存在的目录
 	WorkDir string
-	// Timeout 为 0 时使用默认 60 秒
+	// Timeout 为 0 时使用 defaultTimeout
 	Timeout time.Duration
-	// MaxOutputBytes 为 0 时使用默认 8KB，超出部分丢弃并标记 truncated
+	// MaxOutputBytes 为 0 时使用 defaultMaxOutputBytes，超出部分丢弃并标记 truncated
 	MaxOutputBytes int
-	// Blocked 追加到内置黑名单之后，按命令段前缀匹配，例如 "del /s"
-	Blocked []string
 }
 
+// timeout 与输出上限的默认值只在这里维护，config 的 0 值会原样传进来
 const (
 	defaultTimeout        = 60 * time.Second
 	defaultMaxOutputBytes = 8 * 1024
@@ -70,7 +70,7 @@ func NewBash(opts BashOptions) tool.Tool {
 	return tool.Tool{
 		Name:        "bash",
 		Description: "在固定的工作目录下执行 Windows 命令，工作目录之外的路径会被拒绝",
-		Params: tool.Object(map[string]tool.Param{
+		Schema: tool.Object(map[string]tool.Param{
 			"command": tool.String("要执行的 cmd 命令。工作目录已固定，不要使用 cd、绝对路径或 .."),
 		}, "command"),
 		Handler: func(ctx context.Context, raw json.RawMessage) (string, error) {
@@ -82,18 +82,18 @@ func NewBash(opts BashOptions) tool.Tool {
 func runBash(ctx context.Context, raw json.RawMessage, opts BashOptions) (string, error) {
 	var a bashArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return "", fmt.Errorf("invalid args: %w", err)
+		return "", fmt.Errorf("参数解析失败: %w", err)
 	}
 	cmdStr := strings.TrimSpace(a.Command)
 	if cmdStr == "" {
-		return "", fmt.Errorf("command is empty")
+		return "", fmt.Errorf("command 为空")
 	}
 
 	root, err := resolveRoot(opts.WorkDir)
 	if err != nil {
 		return "", err
 	}
-	if err := checkCommand(cmdStr, opts.Blocked); err != nil {
+	if err := checkCommand(cmdStr); err != nil {
 		return "", err
 	}
 
@@ -141,7 +141,7 @@ func runBash(ctx context.Context, raw json.RawMessage, opts BashOptions) (string
 		return "", ctx.Err()
 	}
 
-	res := result{
+	res := bashResult{
 		Stdout:    stdout.String(),
 		Stderr:    stderr.String(),
 		Truncated: stdout.truncated || stderr.truncated,
@@ -193,7 +193,7 @@ func resolveRoot(raw string) (string, error) {
 
 // checkCommand 拦下会跳出工作目录或造成系统级破坏的命令
 // 这是防手滑，不是安全沙箱，字符串检查注定可以被绕过
-func checkCommand(cmdStr string, extra []string) error {
+func checkCommand(cmdStr string) error {
 	if envVarRe.MatchString(cmdStr) {
 		return fmt.Errorf("命令包含环境变量展开，可能跳出工作目录: %s", cmdStr)
 	}
@@ -221,9 +221,6 @@ func checkCommand(cmdStr string, extra []string) error {
 		}
 
 		if hit, ok := matchPrefix(lower, builtinBlocked); ok {
-			return fmt.Errorf("命令命中黑名单 %q", hit)
-		}
-		if hit, ok := matchPrefix(lower, extra); ok {
 			return fmt.Errorf("命令命中黑名单 %q", hit)
 		}
 
@@ -268,7 +265,7 @@ func sandboxEnv() []string {
 	return env
 }
 
-type result struct {
+type bashResult struct {
 	ExitCode  int
 	Stdout    string
 	Stderr    string
@@ -277,7 +274,7 @@ type result struct {
 }
 
 // Render 把结果渲染成给模型看的纯文本
-func (r result) Render() string {
+func (r bashResult) Render() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "exit_code: %d\n", r.ExitCode)
 	if r.TimedOut {

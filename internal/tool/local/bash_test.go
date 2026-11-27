@@ -149,7 +149,7 @@ func TestBash_UTF8Output(t *testing.T) {
 
 func TestBash_EmptyCommand(t *testing.T) {
 	_, err := run(t, newTool(t, BashOptions{}), "   ")
-	if err == nil || !strings.Contains(err.Error(), "empty") {
+	if err == nil || !strings.Contains(err.Error(), "为空") {
 		t.Fatalf("空命令应报错，实际: %v", err)
 	}
 }
@@ -157,7 +157,7 @@ func TestBash_EmptyCommand(t *testing.T) {
 func TestBash_InvalidJSON(t *testing.T) {
 	tl := newTool(t, BashOptions{})
 	_, err := tl.Handler(context.Background(), json.RawMessage(`{`))
-	if err == nil || !strings.Contains(err.Error(), "invalid args") {
+	if err == nil || !strings.Contains(err.Error(), "参数解析失败") {
 		t.Fatalf("非法参数应报错，实际: %v", err)
 	}
 }

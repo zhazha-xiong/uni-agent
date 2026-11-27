@@ -67,12 +67,7 @@ func Load(path string) (Config, error) {
 	if c.Tools.Bash.WorkDir == "" {
 		c.Tools.Bash.WorkDir = "."
 	}
-	if c.Tools.Bash.TimeoutSeconds == 0 {
-		c.Tools.Bash.TimeoutSeconds = 60
-	}
-	if c.Tools.Bash.MaxOutputBytes == 0 {
-		c.Tools.Bash.MaxOutputBytes = 8 * 1024
-	}
+	// timeout 与 max_output_bytes 的 0 值原样传给工具层，默认值只在 local 包维护一处
 	if err := c.validate(); err != nil {
 		return Config{}, err
 	}
@@ -115,11 +110,12 @@ func (c Config) validate() error {
 	if c.Agent.MaxSteps < 1 || c.Agent.MaxSteps > 50 {
 		return fmt.Errorf("agent.max_steps 超出范围: %d", c.Agent.MaxSteps)
 	}
-	if c.Tools.Bash.TimeoutSeconds < 1 || c.Tools.Bash.TimeoutSeconds > 600 {
-		return fmt.Errorf("tools.bash.timeout_seconds 超出范围: %d（1-600）", c.Tools.Bash.TimeoutSeconds)
+	// 0 表示交给工具层用默认值
+	if c.Tools.Bash.TimeoutSeconds < 0 || c.Tools.Bash.TimeoutSeconds > 600 {
+		return fmt.Errorf("tools.bash.timeout_seconds 超出范围: %d（0 表示用默认，上限 600）", c.Tools.Bash.TimeoutSeconds)
 	}
-	if c.Tools.Bash.MaxOutputBytes < 1 || c.Tools.Bash.MaxOutputBytes > 1<<20 {
-		return fmt.Errorf("tools.bash.max_output_bytes 超出范围: %d（1-1048576）", c.Tools.Bash.MaxOutputBytes)
+	if c.Tools.Bash.MaxOutputBytes < 0 || c.Tools.Bash.MaxOutputBytes > 1<<20 {
+		return fmt.Errorf("tools.bash.max_output_bytes 超出范围: %d（0 表示用默认，上限 1048576）", c.Tools.Bash.MaxOutputBytes)
 	}
 	return nil
 }

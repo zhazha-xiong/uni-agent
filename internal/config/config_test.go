@@ -198,11 +198,12 @@ func TestLoad_ToolsDefaults(t *testing.T) {
 	if c.Tools.Bash.WorkDir != "." {
 		t.Errorf("WorkDir = %q, 默认应为 .", c.Tools.Bash.WorkDir)
 	}
-	if c.Tools.Bash.TimeoutSeconds != 60 {
-		t.Errorf("TimeoutSeconds = %d, 默认应为 60", c.Tools.Bash.TimeoutSeconds)
+	// timeout 与输出上限的 0 值表示"交给工具层用默认"，默认值只在 local 包维护
+	if c.Tools.Bash.TimeoutSeconds != 0 {
+		t.Errorf("TimeoutSeconds = %d, 未配置时应为 0", c.Tools.Bash.TimeoutSeconds)
 	}
-	if c.Tools.Bash.MaxOutputBytes != 8192 {
-		t.Errorf("MaxOutputBytes = %d, 默认应为 8192", c.Tools.Bash.MaxOutputBytes)
+	if c.Tools.Bash.MaxOutputBytes != 0 {
+		t.Errorf("MaxOutputBytes = %d, 未配置时应为 0", c.Tools.Bash.MaxOutputBytes)
 	}
 }
 

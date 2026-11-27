@@ -9,15 +9,15 @@ import (
 	"os"
 	"os/signal"
 	"time"
-	"uni-agent/internal/cli"
-	"uni-agent/internal/tool/local"
 
 	"github.com/joho/godotenv"
 
 	"uni-agent/internal/agent"
+	"uni-agent/internal/cli"
 	"uni-agent/internal/config"
 	"uni-agent/internal/llm"
 	"uni-agent/internal/tool"
+	"uni-agent/internal/tool/local"
 )
 
 func main() {
@@ -32,7 +32,7 @@ func run() error {
 	configPath := flag.String("config", "config.yaml", "配置文件路径")
 	flag.Parse()
 
-	restore := enterTUIMode("../log/agent-debug.log")
+	restore := redirectLogs("../log/agent-debug.log")
 	defer restore()
 
 	if err := godotenv.Load(); err != nil {
@@ -66,7 +66,7 @@ func run() error {
 	}))
 
 	// 准备 agent loop
-	ui := cli.NewUI(os.Stdin, os.Stdout)
+	ui := cli.NewUI(os.Stdin, os.Stdout, os.Stderr)
 	loop, err := agent.NewLoop(client, reg, agent.Options{
 		SystemPrompt: cfg.Agent.SystemPrompt,
 		MaxSteps:     cfg.Agent.MaxSteps,
@@ -86,13 +86,12 @@ func run() error {
 	return nil
 }
 
-// enterTUIMode 进入TUI模式
-func enterTUIMode(logPath string) (restore func()) {
+// redirectLogs 把 slog 输出重定向到文件，避免污染终端上的对话
+func redirectLogs(logPath string) (restore func()) {
 	previous := slog.Default()
 
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		// 打不开文件就静默丢弃，绝不能回落到 stderr
 		slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 		return func() { slog.SetDefault(previous) }
 	}

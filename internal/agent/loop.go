@@ -6,18 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 
 	"uni-agent/internal/llm"
 	"uni-agent/internal/tool"
 )
 
+// Options 控制一次对话循环的行为
 type Options struct {
 	SystemPrompt string
 	MaxSteps     int
 	UI           UI
 }
 
+// Loop 维护对话历史，驱动一轮轮用户输入与工具调用
 type Loop struct {
 	client   llm.Client
 	registry *tool.Registry
@@ -26,15 +29,16 @@ type Loop struct {
 	opts     Options
 }
 
+// NewLoop 构造对话循环，MaxSteps 为 0 时默认 20
 func NewLoop(c llm.Client, reg *tool.Registry, opts Options) (*Loop, error) {
-	if c == nil {
-		return nil, fmt.Errorf("llm client is nil")
+	if isNil(c) {
+		return nil, fmt.Errorf("llm client 为空")
 	}
-	if reg == nil {
-		return nil, fmt.Errorf("tool registry is nil")
+	if isNil(reg) {
+		return nil, fmt.Errorf("tool registry 为空")
 	}
-	if opts.UI == nil {
-		return nil, fmt.Errorf("ui is nil")
+	if isNil(opts.UI) {
+		return nil, fmt.Errorf("ui 为空")
 	}
 	if opts.MaxSteps <= 0 {
 		opts.MaxSteps = 20
@@ -47,7 +51,7 @@ func NewLoop(c llm.Client, reg *tool.Registry, opts Options) (*Loop, error) {
 	for _, t := range reg.All() {
 		spec, err := toolToSpec(t)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("注册工具 %q 失败: %w", t.Name, err)
 		}
 		l.tools = append(l.tools, *spec)
 	}
@@ -87,13 +91,13 @@ func (l *Loop) runTurn(ctx context.Context) error {
 			return fmt.Errorf("调用模型失败: %w", err)
 		}
 		choice, err := llm.ReadStream(ch, l.opts.UI.OnText)
+		l.opts.UI.OnTurnEnd() // 无论成功失败都要收尾，否则 UI 状态会卡在输出中
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return nil
 			}
 			return fmt.Errorf("读取流式响应失败: %w", err)
 		}
-		l.opts.UI.OnTurnEnd()
 		l.messages = append(l.messages, choice.Message)
 
 		switch choice.FinishReason {
@@ -152,13 +156,26 @@ func (l *Loop) runTool(ctx context.Context, tc llm.ToolCall) (out string, err er
 	return out, err
 }
 
-// toolToSpec 根据 tool 组装 toolSpec
+// toolToSpec 把工具声明转换成模型可识别的 ToolSpec
 func toolToSpec(t tool.Tool) (*llm.ToolSpec, error) {
 	spec := llm.ToolSpec{Type: "function"}
-	params, err := json.Marshal(t.Params)
+	params, err := json.Marshal(t.Schema)
 	if err != nil {
-		return nil, fmt.Errorf("序列化失败, 请检查 Tool Params: %w", err)
+		return nil, fmt.Errorf("tool schema 序列化失败: %w", err)
 	}
 	spec.Function = llm.FunctionDef{Name: t.Name, Description: t.Description, Parameters: params}
 	return &spec, nil
+}
+
+// isNil 同时识别 nil 接口和装了 nil 指针的接口
+func isNil(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Ptr, reflect.Map, reflect.Slice, reflect.Func, reflect.Interface, reflect.Chan:
+		return rv.IsNil()
+	}
+	return false
 }
